@@ -4,7 +4,7 @@ Tags: woocommerce, google ads, tracking, server-side
 Requires at least: 5.0
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.6.1
+Stable tag: 1.6.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -21,6 +21,10 @@ This plugin allows you to send WooCommerce conversions directly to the Google Ad
 3. Use the Settings->Woo Google Ads Tracking screen to configure the plugin.
 
 == Changelog ==
+
+= 1.6.2 =
+* Synchronisation native Microsoft Clarity Consent API v2 (`window.clarity('consentv2', { ad_Storage, analytics_Storage })`) : Lors de l'initialisation du consentement (`woo_gads_consent`) et lors de chaque mise à jour via `setConsent(accepted)` (`'granted'` / `'denied'`), la bannière native transmet désormais l'état exact à Clarity sans dupliquer l'événement.
+* Résilience chargement différé & zéro pollution globale : Gestionnaire idempotent `window.wooGadsSyncClarityConsent` prenant en charge Clarity chargé après `<head>` priorité 1 (plugin officiel, GTM asynchrone ou Delay JS WP Rocket) via détection ponctuelle, sans créer de stub `window.clarity` ni provoquer d'erreur JS lorsque Clarity n'est pas installé.
 
 = 1.6.1 =
 * Option d'envoi des commandes sans identifiant de clic (`send_without_click_id`, désactivée par défaut) : Nouveau réglage « Envoyer aussi les commandes sans identifiant de clic (conversions améliorées pour les prospects) » répondant au diagnostic Google Ads *Importing limited user-provided data*. Lorsqu'il est activé sur un site éligible, les commandes et demandes de devis dépourvues de `gclid`/`wbraid`/`gbraid` sont transmises uniquement si le consentement marketing est accordé (`GRANTED`) ET qu'au moins un identifiant de contact haché (e-mail ou téléphone E.164) est présent, tout en conservant `orderId` (`devis-{id}` pour les devis) et le statut distinct `Envoyé (sans click ID, données hachées)`.

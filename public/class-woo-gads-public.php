@@ -388,6 +388,143 @@ function gtag(){dataLayer.push(arguments);}
 		'ad_personalization': consentState,
 		'analytics_storage': consentState
 	});
+
+	var clarityLastState = null;
+	var clarityPendingState = null;
+	var clarityPendingExplicit = false;
+	var clarityObserver = null;
+	var clarityCleanupTimer = null;
+	var clarityInteractionBound = false;
+	var clarityInteractionEvents = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
+
+	function stopClarityWatchers() {
+		if (clarityObserver) {
+			clarityObserver.disconnect();
+			clarityObserver = null;
+		}
+		if (clarityCleanupTimer) {
+			clearTimeout(clarityCleanupTimer);
+			clarityCleanupTimer = null;
+		}
+		document.removeEventListener('DOMContentLoaded', flushClarityConsent);
+		window.removeEventListener('load', onWindowLoadForClarity);
+		if (clarityInteractionBound) {
+			clarityInteractionBound = false;
+			for (var k = 0; k < clarityInteractionEvents.length; k++) {
+				window.removeEventListener(clarityInteractionEvents[k], onUserInteractionForClarity, true);
+			}
+		}
+	}
+
+	function flushClarityConsent() {
+		if (!clarityPendingState || typeof window.clarity !== 'function') {
+			return false;
+		}
+		var state = clarityPendingState;
+		var isExplicit = clarityPendingExplicit;
+		clarityPendingState = null;
+		clarityPendingExplicit = false;
+		stopClarityWatchers();
+
+		if (!isExplicit && clarityLastState === state) {
+			return true;
+		}
+		clarityLastState = state;
+		try {
+			window.clarity('consentv2', {
+				ad_Storage: state,
+				analytics_Storage: state
+			});
+		} catch (e) {}
+		return true;
+	}
+
+	function onUserInteractionForClarity() {
+		if (clarityInteractionBound) {
+			clarityInteractionBound = false;
+			for (var k = 0; k < clarityInteractionEvents.length; k++) {
+				window.removeEventListener(clarityInteractionEvents[k], onUserInteractionForClarity, true);
+			}
+		}
+		if (!clarityPendingState || flushClarityConsent()) {
+			return;
+		}
+		setTimeout(flushClarityConsent, 100);
+		setTimeout(flushClarityConsent, 500);
+		setTimeout(flushClarityConsent, 1500);
+	}
+
+	function onWindowLoadForClarity() {
+		if (flushClarityConsent()) {
+			return;
+		}
+		clarityCleanupTimer = setTimeout(function() {
+			if (clarityObserver) {
+				clarityObserver.disconnect();
+				clarityObserver = null;
+			}
+		}, 5000);
+	}
+
+	function startClarityWatchers() {
+		if (typeof MutationObserver !== 'undefined' && !clarityObserver && document.documentElement) {
+			clarityObserver = new MutationObserver(function(mutations) {
+				if (!clarityPendingState) {
+					stopClarityWatchers();
+					return;
+				}
+				if (flushClarityConsent()) {
+					return;
+				}
+				for (var i = 0; i < mutations.length; i++) {
+					var added = mutations[i].addedNodes;
+					for (var j = 0; j < added.length; j++) {
+						var node = added[j];
+						if (node && node.tagName === 'SCRIPT' && node.src && node.src.indexOf('clarity.ms') !== -1) {
+							node.addEventListener('load', flushClarityConsent, { once: true });
+						}
+					}
+				}
+			});
+			clarityObserver.observe(document.documentElement, { childList: true, subtree: true });
+		}
+
+		if (document.readyState === 'loading') {
+			document.addEventListener('DOMContentLoaded', flushClarityConsent, { once: true });
+		}
+		if (document.readyState !== 'complete') {
+			window.addEventListener('load', onWindowLoadForClarity, { once: true });
+		} else {
+			onWindowLoadForClarity();
+		}
+
+		if (!clarityInteractionBound) {
+			clarityInteractionBound = true;
+			for (var k = 0; k < clarityInteractionEvents.length; k++) {
+				window.addEventListener(clarityInteractionEvents[k], onUserInteractionForClarity, { capture: true, passive: true });
+			}
+		}
+	}
+
+	function syncClarityConsent(state, isExplicit) {
+		var normalized = (state === 'granted') ? 'granted' : 'denied';
+		if (!isExplicit && (clarityLastState === normalized || clarityPendingState === normalized)) {
+			flushClarityConsent();
+			return;
+		}
+		clarityPendingState = normalized;
+		clarityPendingExplicit = !!isExplicit;
+		if (flushClarityConsent()) {
+			return;
+		}
+		startClarityWatchers();
+	}
+
+	window.wooGadsSyncClarityConsent = syncClarityConsent;
+
+	if (isBuiltin) {
+		syncClarityConsent(consentState, false);
+	}
 })();
 </script>
 <!-- End Google Consent Mode v2 -->
@@ -684,6 +821,17 @@ a.woo-gads-reopen-consent { cursor: pointer; text-decoration: underline; text-un
 					'analytics_storage': state
 				});
 
+				if (typeof window.wooGadsSyncClarityConsent === 'function') {
+					window.wooGadsSyncClarityConsent(state, true);
+				} else if (typeof window.clarity === 'function') {
+					try {
+						window.clarity('consentv2', {
+							ad_Storage: state,
+							analytics_Storage: state
+						});
+					} catch(e) {}
+				}
+
 				dispatchConsentEvents(accepted);
 				closeBanner();
 			}
@@ -806,6 +954,27 @@ a.woo-gads-reopen-consent { cursor: pointer; text-decoration: underline; text-un
 
 			// Affichage initial automatique si aucun choix n'a été enregistré
 			var savedConsent = getCookie('woo_gads_consent');
+			var initialGranted = false;
+			if (savedConsent) {
+				try {
+					var parsedSaved = JSON.parse(savedConsent);
+					if (parsedSaved && parsedSaved.marketing === true) {
+						initialGranted = true;
+					}
+				} catch(e) {}
+			}
+			var initialClarityState = initialGranted ? 'granted' : 'denied';
+			if (typeof window.wooGadsSyncClarityConsent === 'function') {
+				window.wooGadsSyncClarityConsent(initialClarityState, false);
+			} else if (typeof window.clarity === 'function') {
+				try {
+					window.clarity('consentv2', {
+						ad_Storage: initialClarityState,
+						analytics_Storage: initialClarityState
+					});
+				} catch(e) {}
+			}
+
 			var isDismissed = false;
 			try { isDismissed = sessionStorage.getItem('woo_gads_banner_dismissed') === '1'; } catch(e) {}
 
